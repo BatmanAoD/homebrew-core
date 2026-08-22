@@ -50,15 +50,42 @@ class Lapack < Formula
   test do
     (testpath/"lp.c").write <<~C
       #include "lapacke.h"
+      #include <complex.h>
+      #include <math.h>
+
       int main() {
         void *p = LAPACKE_malloc(sizeof(char)*100);
         if (p) {
           LAPACKE_free(p);
         }
-        return 0;
+
+        /* A 3x3 Hermitian eigenproblem, checked by residual rather than against
+           expected values so that ordering, phase and scaling differences
+           between implementations do not matter. Complex and n >= 3 on purpose:
+           compilers have miscompiled the complex Householder kernel while
+           leaving real arithmetic and smaller problems correct. */
+        const int n = 3;
+        lapack_complex_double a[9] = {
+          1.0, 3.0+1.5*I, 5.0+2.0*I,
+          3.0-1.5*I, 2.0, 2.2+1.7*I,
+          5.0-2.0*I, 2.2-1.7*I, 4.0
+        };
+        lapack_complex_double m[9];
+        double w[3], worst = 0.0;
+        for (int i = 0; i < n*n; i++) m[i] = a[i];
+        if (LAPACKE_zheev(LAPACK_COL_MAJOR, 'V', 'U', n, a, n, w)) return 1;
+        for (int j = 0; j < n; j++) {
+          for (int i = 0; i < n; i++) {
+            lapack_complex_double av = 0.0;
+            for (int k = 0; k < n; k++) av += m[i + k*n] * a[k + j*n];
+            double r = cabs(av - w[j] * a[i + j*n]);
+            if (r > worst) worst = r;
+          }
+        }
+        return worst < 1e-8 ? 0 : 2;
       }
     C
-    system ENV.cc, "lp.c", "-I#{include}", "-L#{lib}", "-llapacke", "-o", "lp"
+    system ENV.cc, "lp.c", "-I#{include}", "-L#{lib}", "-llapacke", "-lm", "-o", "lp"
     system "./lp"
   end
 end
